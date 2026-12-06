@@ -41,9 +41,11 @@ var tmpl *template.Template
 var uploadDir = "uploads"
 
 const (
-	maxUploadBytes = 10 << 20 // 10 MiB raw limit before server-side resize/compression
-	maxImageDim    = 480
-	jpegQuality    = 65
+	maxUploadBytes  = 50 << 20 // 50 MiB raw upload limit before server-side resize/compression
+	maxSourceDim    = 16384    // Guard against abnormal/decompression-bomb pixel dimensions
+	maxSourcePixels = 100_000_000
+	maxImageDim     = 480
+	jpegQuality     = 65
 )
 
 func initTemplates() *template.Template {
@@ -423,15 +425,22 @@ func resizeBilinear(src image.Image, dstW, dstH int) image.Image {
 	return dst
 }
 
-// processAndSaveImage decodes an uploaded image, scales it down to maxImageDim,
-// re-encodes it as a compressed JPEG, and stores it under uploadDir with a random name.
+// processAndSaveImage validates that the upload is a normal image, scales it down to
+// maxImageDim, re-encodes it as a compressed JPEG, and stores it under uploadDir.
 func processAndSaveImage(r io.Reader) (string, error) {
 	data, err := io.ReadAll(io.LimitReader(r, maxUploadBytes+1))
 	if err != nil {
 		return "", err
 	}
 	if len(data) > maxUploadBytes {
-		return "", errors.New("image too large (max 10 MB)")
+		return "", errors.New("image too large (max 50 MB)")
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return "", errors.New("unsupported or invalid image file")
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxSourceDim || cfg.Height > maxSourceDim || int64(cfg.Width)*int64(cfg.Height) > maxSourcePixels {
+		return "", errors.New("abnormal image dimensions")
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {

@@ -790,8 +790,8 @@
   </div>
   <div class="field" style="margin-bottom: 4px;">
     <label for="image" class="field-label">Picture</label>
-    <input type="file" class="input" id="image" name="image" accept="image/*">
-    <p class="field-hint" id="image-status">Automatically compressed to a small thumbnail before upload.</p>
+    <input type="file" class="input" id="image" name="image">
+    <p class="field-hint" id="image-status">Any image size supported — compressed automatically before storing.</p>
     <div class="photo-preview-row" id="image-preview-row" {{if not .ImagePath}}style="display:none;"{{end}}>
       <img id="image-preview" class="photo-preview-img" src="{{if .ImagePath}}/uploads/{{.ImagePath}}{{end}}" alt="Item picture preview">
       {{if .ImagePath}}
@@ -828,7 +828,7 @@
       clearBtn.addEventListener('click', function () {
         input.value = '';
         clearBtn.style.display = 'none';
-        statusEl.textContent = 'Automatically compressed to a small thumbnail before upload.';
+        statusEl.textContent = 'Any image size supported — compressed automatically before storing.';
         if (initialSrc) {
           preview.src = initialSrc;
           previewRow.style.display = 'flex';
@@ -845,46 +845,49 @@
       if (removeChk) removeChk.checked = false;
 
       var origSize = file.size;
-      var reader = new FileReader();
-      reader.onload = function (ev) {
-        var img = new Image();
-        img.onload = function () {
-          var w = img.width;
-          var h = img.height;
-          if (w > MAX_DIM || h > MAX_DIM) {
-            if (w >= h) {
-              h = Math.max(1, Math.round(h * MAX_DIM / w));
-              w = MAX_DIM;
-            } else {
-              w = Math.max(1, Math.round(w * MAX_DIM / h));
-              h = MAX_DIM;
-            }
+      var objUrl = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        URL.revokeObjectURL(objUrl);
+        var w = img.width;
+        var h = img.height;
+        if (w > MAX_DIM || h > MAX_DIM) {
+          if (w >= h) {
+            h = Math.max(1, Math.round(h * MAX_DIM / w));
+            w = MAX_DIM;
+          } else {
+            w = Math.max(1, Math.round(w * MAX_DIM / h));
+            h = MAX_DIM;
           }
-          var canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          var ctx = canvas.getContext('2d');
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, w, h);
-          ctx.drawImage(img, 0, 0, w, h);
-          canvas.toBlob(function (blob) {
-            if (!blob) return;
-            try {
-              var dt = new DataTransfer();
-              dt.items.add(new File([blob], 'photo.jpg', { type: 'image/jpeg' }));
-              input.files = dt.files;
-            } catch (e) {
-              // Fallback: keep original file; server still resizes & compresses.
-            }
-            preview.src = URL.createObjectURL(blob);
-            previewRow.style.display = 'flex';
-            if (clearBtn) clearBtn.style.display = 'inline-flex';
-            statusEl.textContent = 'Compressed: ' + formatSize(blob.size) + ' (from ' + formatSize(origSize) + ')';
-          }, 'image/jpeg', QUALITY);
-        };
-        img.src = ev.target.result;
+        }
+        var canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        var ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        canvas.toBlob(function (blob) {
+          if (!blob) return;
+          try {
+            var dt = new DataTransfer();
+            dt.items.add(new File([blob], 'photo.jpg', { type: 'image/jpeg' }));
+            input.files = dt.files;
+          } catch (e) {
+            // Fallback: keep original file; server still resizes & compresses.
+          }
+          preview.src = URL.createObjectURL(blob);
+          previewRow.style.display = 'flex';
+          if (clearBtn) clearBtn.style.display = 'inline-flex';
+          statusEl.textContent = 'Compressed: ' + formatSize(blob.size) + ' (from ' + formatSize(origSize) + ')';
+        }, 'image/jpeg', QUALITY);
       };
-      reader.readAsDataURL(file);
+      img.onerror = function () {
+        URL.revokeObjectURL(objUrl);
+        statusEl.textContent = 'Could not preview in browser (' + formatSize(origSize) + '); server will validate and compress on save.';
+        if (clearBtn) clearBtn.style.display = 'inline-flex';
+      };
+      img.src = objUrl;
     });
   })();
 </script>

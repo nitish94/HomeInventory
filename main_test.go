@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/csv"
+	"hash/crc32"
 	"homeinventory/db"
 	"image"
 	"image/color"
@@ -423,6 +425,22 @@ func TestItemImageUploadCompressionAndCleanup(t *testing.T) {
 	addItemHandler(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid image upload, got %d", rec.Code)
+	}
+
+	// Reject abnormal pixel dimensions (decompression bomb) before allocating full image
+	ihdr := []byte{
+		'I', 'H', 'D', 'R',
+		0x00, 0x00, 0x75, 0x30, // width = 30000
+		0x00, 0x00, 0x75, 0x30, // height = 30000
+		0x08, 0x02, 0x00, 0x00, 0x00,
+	}
+	var abnormalPNG bytes.Buffer
+	abnormalPNG.Write([]byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A})
+	binary.Write(&abnormalPNG, binary.BigEndian, uint32(13))
+	abnormalPNG.Write(ihdr)
+	binary.Write(&abnormalPNG, binary.BigEndian, crc32.ChecksumIEEE(ihdr))
+	if _, err := processAndSaveImage(bytes.NewReader(abnormalPNG.Bytes())); err == nil || !strings.Contains(err.Error(), "abnormal") {
+		t.Fatalf("expected abnormal image dimensions error, got: %v", err)
 	}
 
 	// Index renders thumbnail button and lightbox dialog
