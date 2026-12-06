@@ -1,0 +1,30 @@
+# Compiled binaries and build artifacts
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+homeinventory
+main
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Local SQLite temporary/journal files (keep inventory.db tracked until Postgres migration)
+*.db
+!inventory.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

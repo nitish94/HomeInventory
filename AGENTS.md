@@ -66,4 +66,4 @@ go build -o main.exe .
 ```
 
 - Tests in `main_test.go` use isolated temporary SQLite files via `setupTestEnv(t)` and also run a read compatibility check (`TestExistingInventoryDBCompatible`) against `inventory.db` when present.
-- Avoid committing local runtime database edits (`inventory.db`) or compiled executables (`main.exe`, `homeinventory`) unintentionally when preparing source commits.
+- `inventory.db` is intentionally kept tracked in the repository for testing across machines until the PostgreSQL migration; avoid committing compiled executables (`main.exe`, `homeinventory`).
