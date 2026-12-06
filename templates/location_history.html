@@ -1,69 +1,107 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>History for {{.Location.Name}}</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
-    <style>
-        body { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); min-height: 100vh; }
-        .card { border: none; border-radius: 15px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); }
-        .table th { background-color: #f8f9fa; border-top: none; }
-        .badge-active { background-color: #28a745; }
-        .badge-removed { background-color: #dc3545; }
-    </style>
+  <title>History · {{.Location.Name}}</title>
+  {{template "head_assets"}}
 </head>
 <body>
-    <div class="container py-5">
-        <div class="text-center mb-4">
-            <h1 class="display-4 text-white"><i class="fas fa-history"></i> History for {{.Location.Name}}</h1>
-            <p class="lead text-white-50">Track item additions and removals over time</p>
-        </div>
+  {{template "navbar"}}
 
-        <div class="card">
-            <div class="card-header bg-info text-white d-flex justify-content-between align-items-center">
-                <h3 class="mb-0"><i class="fas fa-chart-line"></i> Item History</h3>
-                <a href="/" class="btn btn-light"><i class="fas fa-arrow-left"></i> Back to Inventory</a>
-            </div>
-            <div class="card-body">
-                <div class="table-responsive">
-                    <table class="table table-hover table-striped">
-                        <thead>
-                            <tr>
-                                <th><i class="fas fa-box"></i> Item Name</th>
-                                <th><i class="fas fa-exchange-alt"></i> Action</th>
-                                <th><i class="fas fa-hashtag"></i> Quantity</th>
-                                <th><i class="fas fa-clock"></i> Timestamp</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                        {{range .History}}
-                            <tr>
-                                <td>{{.ItemName}}</td>
-                                <td>
-                                    {{if eq .Action "add"}}
-                                        <span class="badge bg-success"><i class="fas fa-plus"></i> Added</span>
-                                    {{else}}
-                                        <span class="badge bg-danger"><i class="fas fa-minus"></i> Removed</span>
-                                    {{end}}
-                                </td>
-                                <td><span class="badge bg-primary">{{.Quantity}}</span></td>
-                                <td>{{.Timestamp}}</td>
-                            </tr>
-                        {{end}}
-                        </tbody>
-                    </table>
-                </div>
-                {{if not .History}}
-                <div class="alert alert-info text-center">
-                    <i class="fas fa-info-circle"></i> No history available for this location.
-                </div>
-                {{end}}
-            </div>
-        </div>
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">{{.Location.Name}} History</h1>
+        <p class="page-subtitle">Item lifecycle and quantity adjustments</p>
+      </div>
+      <a href="/" class="btn btn-secondary">
+        <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+        Back to Inventory
+      </a>
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <div class="location-stack">
+      <section class="card">
+        <div class="location-header">
+          <div class="location-title-group">
+            <span class="location-icon-pill" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+            </span>
+            <h2 class="location-title">Item Status</h2>
+          </div>
+        </div>
+        {{if .Items}}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Item Name</th>
+                <th>Count</th>
+                <th>Added</th>
+                <th>Removed</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {{range .Items}}
+              <tr>
+                <td><strong>{{.Name}}</strong></td>
+                <td><span class="badge badge-neutral">{{.Count}}</span></td>
+                <td>{{if .CreatedAt.Valid}}{{.CreatedAt.String}}{{else}}-{{end}}</td>
+                <td>{{if .DeletedAt.Valid}}{{.DeletedAt.String}}{{else}}-{{end}}</td>
+                <td>
+                  {{if .DeletedAt.Valid}}
+                  <span class="badge badge-removed">Removed</span>
+                  {{else}}
+                  <span class="badge badge-active">Active</span>
+                  {{end}}
+                </td>
+              </tr>
+              {{end}}
+            </tbody>
+          </table>
+        </div>
+        {{else}}
+        <div class="empty-state">No items recorded for this location yet.</div>
+        {{end}}
+      </section>
+
+      <section class="card">
+        <div class="location-header">
+          <div class="location-title-group">
+            <span class="location-icon-pill" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+            </span>
+            <h2 class="location-title">Activity Log</h2>
+          </div>
+        </div>
+        {{if .History}}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Item Name</th>
+                <th>Action</th>
+                <th>Quantity</th>
+                <th>Timestamp</th>
+              </tr>
+            </thead>
+            <tbody>
+              {{range .History}}
+              <tr>
+                <td><strong>{{.ItemName}}</strong></td>
+                <td><span class="badge badge-accent">{{.Action}}</span></td>
+                <td>{{.Quantity}}</td>
+                <td>{{.Timestamp}}</td>
+              </tr>
+              {{end}}
+            </tbody>
+          </table>
+        </div>
+        {{else}}
+        <div class="empty-state">No activity log entries for this location yet.</div>
+        {{end}}
+      </section>
+    </div>
+  </main>
 </body>
 </html>

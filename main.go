@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"embed"
+	"flag"
 	"homeinventory/db"
 	"html/template"
 	"log"
@@ -12,9 +15,17 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
+//go:embed templates/*.html
+var templateFS embed.FS
+
 var database *db.DB
 var tmpl *template.Template
 
+func initTemplates() *template.Template {
+	return template.Must(template.ParseFS(templateFS, "templates/*.html"))
+}
+
+// PageData holds view state passed to index.html for both browsing and search results.
 type PageData struct {
 	LocationsWithItems []db.LocationWithItems
 	SearchResults      []db.ItemWithLocation
@@ -23,6 +34,9 @@ type PageData struct {
 }
 
 func main() {
+	addr := flag.String("addr", "127.0.0.1:8080", "HTTP listen address")
+	flag.Parse()
+
 	dbExists := true
 	if _, err := os.Stat("inventory.db"); os.IsNotExist(err) {
 		file, err := os.Create("inventory.db")
@@ -57,7 +71,7 @@ func main() {
 		log.Println("Mock data inserted: Kitchen with 5 Apples")
 	}
 
-	tmpl = template.Must(template.ParseGlob("templates/*.html"))
+	tmpl = initTemplates()
 
 	http.HandleFunc("/", indexHandler)
 	http.HandleFunc("/add-location", addLocationHandler)
@@ -71,8 +85,38 @@ func main() {
 	http.HandleFunc("/location-history/", locationHistoryHandler)
 	http.HandleFunc("/export.toml", exportHandler)
 
-	log.Println("Server starting on :8080")
-	log.Fatal(http.ListenAndServe(":8080", nil))
+	log.Printf("Server starting on http://%s", *addr)
+	log.Fatal(http.ListenAndServe(*addr, nil))
+}
+
+// renderTemplate executes name into a buffer first so template errors return HTTP 500 cleanly.
+func renderTemplate(w http.ResponseWriter, name string, data any) {
+	var buf bytes.Buffer
+	if err := tmpl.ExecuteTemplate(&buf, name, data); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	buf.WriteTo(w)
+}
+
+// parseIDFromPath extracts a positive integer ID following prefix in the request URL path.
+func parseIDFromPath(r *http.Request, prefix string) (int, bool) {
+	idStr := strings.TrimPrefix(r.URL.Path, prefix)
+	id, err := strconv.Atoi(idStr)
+	if err != nil || id <= 0 {
+		return 0, false
+	}
+	return id, true
+}
+
+// redirectTarget returns a safe relative redirect path from the request form, defaulting to "/".
+func redirectTarget(r *http.Request) string {
+	target := r.FormValue("redirect")
+	if strings.HasPrefix(target, "/") && !strings.HasPrefix(target, "//") {
+		return target
+	}
+	return "/"
 }
 
 func indexHandler(w http.ResponseWriter, r *http.Request) {
@@ -100,14 +144,14 @@ func indexHandler(w http.ResponseWriter, r *http.Request) {
 			IsSearch:           false,
 		}
 	}
-	tmpl.ExecuteTemplate(w, "index.html", data)
+	renderTemplate(w, "index.html", data)
 }
 
 func addLocationHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		tmpl.ExecuteTemplate(w, "add_location.html", nil)
+		renderTemplate(w, "add_location.html", nil)
 	} else if r.Method == http.MethodPost {
-		name := r.FormValue("name")
+		name := strings.TrimSpace(r.FormValue("name"))
 		if name == "" {
 			http.Error(w, "Name required", http.StatusBadRequest)
 			return
@@ -118,13 +162,14 @@ func addLocationHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.Redirect(w, r, "/", http.StatusSeeOther)
+	} else {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 	}
 }
 
 func editLocationHandler(w http.ResponseWriter, r *http.Request) {
-	idStr := strings.TrimPrefix(r.URL.Path, "/edit-location/")
-	id, err := strconv.Atoi(idStr)
-	if err != nil {
+	id, ok := parseIDFromPath(r, "/edit-location/")
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
@@ -134,9 +179,9 @@ func editLocationHandler(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		tmpl.ExecuteTemplate(w, "edit_location.html", loc)
+		renderTemplate(w, "edit_location.html", loc)
 	} else if r.Method == http.MethodPost {
-		name := r.FormValue("name")
+		name := strings.TrimSpace(r.FormValue("name"))
 		if name == "" {
 			http.Error(w, "Name required", http.StatusBadRequest)
 			return
@@ -147,28 +192,31 @@ func editLocationHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.Redirect(w, r, "/", http.StatusSeeOther)
+	} else {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 	}
 }
 
 func deleteLocationHandler(w http.ResponseWriter, r *http.Request) {
-	idStr := strings.TrimPrefix(r.URL.Path, "/delete-location/")
-	id, err := strconv.Atoi(idStr)
-	if err != nil {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	id, ok := parseIDFromPath(r, "/delete-location/")
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	err = database.DeleteLocation(id)
-	if err != nil {
+	if err := database.DeleteLocation(id); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, redirectTarget(r), http.StatusSeeOther)
 }
 
 func addItemHandler(w http.ResponseWriter, r *http.Request) {
-	locIDStr := strings.TrimPrefix(r.URL.Path, "/add-item/")
-	locID, err := strconv.Atoi(locIDStr)
-	if err != nil {
+	locID, ok := parseIDFromPath(r, "/add-item/")
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
@@ -185,12 +233,12 @@ func addItemHandler(w http.ResponseWriter, r *http.Request) {
 			LocationID:   loc.ID,
 			LocationName: loc.Name,
 		}
-		tmpl.ExecuteTemplate(w, "add_item.html", data)
+		renderTemplate(w, "add_item.html", data)
 	} else if r.Method == http.MethodPost {
-		name := r.FormValue("name")
+		name := strings.TrimSpace(r.FormValue("name"))
 		countStr := r.FormValue("count")
 		count, err := strconv.Atoi(countStr)
-		if err != nil || name == "" {
+		if err != nil || name == "" || count < 1 {
 			http.Error(w, "Invalid input", http.StatusBadRequest)
 			return
 		}
@@ -200,13 +248,14 @@ func addItemHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.Redirect(w, r, "/", http.StatusSeeOther)
+	} else {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 	}
 }
 
 func editItemHandler(w http.ResponseWriter, r *http.Request) {
-	idStr := strings.TrimPrefix(r.URL.Path, "/edit-item/")
-	id, err := strconv.Atoi(idStr)
-	if err != nil {
+	id, ok := parseIDFromPath(r, "/edit-item/")
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
@@ -216,73 +265,107 @@ func editItemHandler(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		tmpl.ExecuteTemplate(w, "edit_item.html", item)
+		locations, err := database.GetLocations()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		data := struct {
+			ID         int
+			Name       string
+			Count      int
+			LocationID int
+			Locations  []db.Location
+		}{
+			ID:         item.ID,
+			Name:       item.Name,
+			Count:      item.Count,
+			LocationID: item.LocationID,
+			Locations:  locations,
+		}
+		renderTemplate(w, "edit_item.html", data)
 	} else if r.Method == http.MethodPost {
-		name := r.FormValue("name")
+		name := strings.TrimSpace(r.FormValue("name"))
 		countStr := r.FormValue("count")
 		count, err := strconv.Atoi(countStr)
-		if err != nil || name == "" {
+		if err != nil || name == "" || count < 0 {
 			http.Error(w, "Invalid input", http.StatusBadRequest)
 			return
 		}
-		err = database.UpdateItem(id, name, count)
+		locationID := 0
+		if locStr := strings.TrimSpace(r.FormValue("location_id")); locStr != "" {
+			parsedLocID, err := strconv.Atoi(locStr)
+			if err != nil || parsedLocID <= 0 {
+				http.Error(w, "Invalid location", http.StatusBadRequest)
+				return
+			}
+			locationID = parsedLocID
+		}
+		err = database.UpdateItem(id, name, count, locationID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		http.Redirect(w, r, "/", http.StatusSeeOther)
+	} else {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 	}
 }
 
 func deleteItemHandler(w http.ResponseWriter, r *http.Request) {
-	idStr := strings.TrimPrefix(r.URL.Path, "/delete-item/")
-	id, err := strconv.Atoi(idStr)
-	if err != nil {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	id, ok := parseIDFromPath(r, "/delete-item/")
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	err = database.DeleteItem(id)
-	if err != nil {
+	if err := database.DeleteItem(id); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, redirectTarget(r), http.StatusSeeOther)
 }
 
 func increaseItemHandler(w http.ResponseWriter, r *http.Request) {
-	idStr := strings.TrimPrefix(r.URL.Path, "/increase-item/")
-	id, err := strconv.Atoi(idStr)
-	if err != nil {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	id, ok := parseIDFromPath(r, "/increase-item/")
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	err = database.IncreaseItemCount(id)
-	if err != nil {
+	if err := database.IncreaseItemCount(id); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, redirectTarget(r), http.StatusSeeOther)
 }
 
 func decreaseItemHandler(w http.ResponseWriter, r *http.Request) {
-	idStr := strings.TrimPrefix(r.URL.Path, "/decrease-item/")
-	id, err := strconv.Atoi(idStr)
-	if err != nil {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	id, ok := parseIDFromPath(r, "/decrease-item/")
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	err = database.DecreaseItemCount(id)
-	if err != nil {
+	if err := database.DecreaseItemCount(id); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, redirectTarget(r), http.StatusSeeOther)
 }
 
 func locationHistoryHandler(w http.ResponseWriter, r *http.Request) {
-	idStr := strings.TrimPrefix(r.URL.Path, "/location-history/")
-	locID, err := strconv.Atoi(idStr)
-	if err != nil {
+	locID, ok := parseIDFromPath(r, "/location-history/")
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
@@ -291,19 +374,39 @@ func locationHistoryHandler(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	history, err := database.GetItemHistoryForLocation(locID)
+	items, err := database.GetAllItemsForLocation(locID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	history, err := database.GetLocationHistory(locID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	data := struct {
 		Location *db.Location
+		Items    []db.Item
 		History  []db.ItemHistory
 	}{
 		Location: loc,
+		Items:    items,
 		History:  history,
 	}
-	tmpl.ExecuteTemplate(w, "location_history.html", data)
+	renderTemplate(w, "location_history.html", data)
+}
+
+type exportItem struct {
+	ID        int    `toml:"id"`
+	Name      string `toml:"name"`
+	Count     int    `toml:"count"`
+	CreatedAt string `toml:"created_at,omitempty"`
+}
+
+type exportLocation struct {
+	ID    int          `toml:"id"`
+	Name  string       `toml:"name"`
+	Items []exportItem `toml:"items"`
 }
 
 func exportHandler(w http.ResponseWriter, r *http.Request) {
@@ -312,11 +415,34 @@ func exportHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "application/toml")
-	w.Header().Set("Content-Disposition", "attachment; filename=\"inventory.toml\"")
-	err = toml.NewEncoder(w).Encode(data)
-	if err != nil {
+	locations := make([]exportLocation, 0, len(data))
+	for _, entry := range data {
+		items := make([]exportItem, 0, len(entry.Items))
+		for _, item := range entry.Items {
+			items = append(items, exportItem{
+				ID:        item.ID,
+				Name:      item.Name,
+				Count:     item.Count,
+				CreatedAt: item.CreatedAt.String,
+			})
+		}
+		locations = append(locations, exportLocation{
+			ID:    entry.Location.ID,
+			Name:  entry.Location.Name,
+			Items: items,
+		})
+	}
+	payload := struct {
+		Locations []exportLocation `toml:"locations"`
+	}{
+		Locations: locations,
+	}
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(payload); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	w.Header().Set("Content-Type", "application/toml")
+	w.Header().Set("Content-Disposition", "attachment; filename=\"inventory.toml\"")
+	w.Write(buf.Bytes())
 }
