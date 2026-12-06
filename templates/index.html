@@ -8,12 +8,12 @@
   {{template "navbar"}}
 
   <main class="container">
-    <div class="search-wrap">
+    <div class="search-toolbar">
       <form action="/" method="get" class="search-form">
         <span class="search-icon" aria-hidden="true">
           <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         </span>
-        <input type="text" name="search" class="search-input" placeholder="Search items across all locations..." value="{{.SearchQuery}}">
+        <input type="text" name="search" class="search-input" placeholder="Search items, categories, or notes..." value="{{.SearchQuery}}">
         {{if .IsSearch}}
         <a href="/" class="btn btn-ghost" title="Clear search">
           <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
@@ -22,16 +22,31 @@
         {{end}}
         <button type="submit" class="btn btn-primary">Search</button>
       </form>
+      {{if .IsLowStock}}
+      <a href="/" class="btn btn-secondary btn-filter-active" title="Show all items">
+        <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+        Low Stock ({{.LowStockCount}}) · Show All
+      </a>
+      {{else}}
+      <a href="/?low_stock=1" class="btn btn-secondary" title="Filter low-stock items">
+        <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+        Low Stock{{if gt .LowStockCount 0}} ({{.LowStockCount}}){{end}}
+      </a>
+      {{end}}
     </div>
 
-    {{if .IsSearch}}
+    {{if or .IsSearch .IsLowStock}}
     <section class="card">
       <div class="location-header">
         <div class="location-title-group">
           <span class="location-icon-pill" aria-hidden="true">
+            {{if .IsLowStock}}
+            <svg class="icon" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+            {{else}}
             <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            {{end}}
           </span>
-          <h2 class="location-title">Results for "{{.SearchQuery}}"</h2>
+          <h2 class="location-title">{{if .IsLowStock}}Low Stock Items{{else}}Results for "{{.SearchQuery}}"{{end}}</h2>
           <span class="location-count-pill">{{len .SearchResults}} found</span>
         </div>
       </div>
@@ -47,19 +62,31 @@
                   <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
                   <span>{{.Location.Name}}</span>
                 </div>
+                {{if or .Item.IsLowStock .Item.Category}}
+                <div class="item-meta">
+                  {{if .Item.IsLowStock}}<span class="badge badge-warning">Low stock</span>{{end}}
+                  {{if .Item.Category}}<span class="badge badge-neutral">{{.Item.Category}}</span>{{end}}
+                </div>
+                {{end}}
               </div>
+              {{if .Item.ImagePath}}
+              <button type="button" class="item-thumb-btn" data-photo-src="/uploads/{{.Item.ImagePath}}" data-photo-title="{{.Item.Name}}" aria-label="View {{.Item.Name}} picture">
+                <img src="/uploads/{{.Item.ImagePath}}" alt="{{.Item.Name}}" class="item-thumb" loading="lazy">
+              </button>
+              {{end}}
             </div>
+            {{if .Item.Notes}}<p class="item-notes">{{.Item.Notes}}</p>{{end}}
             <div class="item-tile-actions">
               <div class="stepper" role="group" aria-label="Quantity">
                 <form action="/decrease-item/{{.Item.ID}}" method="post" class="inline-form">
-                  <input type="hidden" name="redirect" value="/?search={{$.SearchQuery | urlquery}}">
+                  <input type="hidden" name="redirect" value="{{if $.IsLowStock}}/?low_stock=1{{else}}/?search={{$.SearchQuery | urlquery}}{{end}}">
                   <button type="submit" class="stepper-btn" title="Decrease" aria-label="Decrease {{.Item.Name}}">
                     <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
                   </button>
                 </form>
-                <span class="stepper-val">{{.Item.Count}}</span>
+                <span class="stepper-val">{{.Item.Count}}{{if .Item.Unit}} {{.Item.Unit}}{{end}}</span>
                 <form action="/increase-item/{{.Item.ID}}" method="post" class="inline-form">
-                  <input type="hidden" name="redirect" value="/?search={{$.SearchQuery | urlquery}}">
+                  <input type="hidden" name="redirect" value="{{if $.IsLowStock}}/?low_stock=1{{else}}/?search={{$.SearchQuery | urlquery}}{{end}}">
                   <button type="submit" class="stepper-btn" title="Increase" aria-label="Increase {{.Item.Name}}">
                     <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
                   </button>
@@ -70,7 +97,7 @@
                   <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
                 </a>
                 <form action="/delete-item/{{.Item.ID}}" method="post" class="inline-form" onsubmit="return confirm('Delete this item?');">
-                  <input type="hidden" name="redirect" value="/?search={{$.SearchQuery | urlquery}}">
+                  <input type="hidden" name="redirect" value="{{if $.IsLowStock}}/?low_stock=1{{else}}/?search={{$.SearchQuery | urlquery}}{{end}}">
                   <button type="submit" class="btn btn-ghost btn-ghost-danger icon-btn" title="Delete" aria-label="Delete {{.Item.Name}}">
                     <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
                   </button>
@@ -85,7 +112,7 @@
           <div class="empty-state-icon" aria-hidden="true">
             <svg class="icon icon-lg" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
           </div>
-          <div>No items found matching "{{.SearchQuery}}".</div>
+          <div>{{if .IsLowStock}}All items are stocked above their minimum threshold.{{else}}No items found matching "{{.SearchQuery}}".{{end}}</div>
         </div>
         {{end}}
       </div>
@@ -129,8 +156,22 @@
             {{range .Items}}
             <article class="item-tile">
               <div class="item-tile-top">
-                <h3 class="item-name">{{.Name}}</h3>
+                <div>
+                  <h3 class="item-name">{{.Name}}</h3>
+                  {{if or .IsLowStock .Category}}
+                  <div class="item-meta">
+                    {{if .IsLowStock}}<span class="badge badge-warning">Low stock</span>{{end}}
+                    {{if .Category}}<span class="badge badge-neutral">{{.Category}}</span>{{end}}
+                  </div>
+                  {{end}}
+                </div>
+                {{if .ImagePath}}
+                <button type="button" class="item-thumb-btn" data-photo-src="/uploads/{{.ImagePath}}" data-photo-title="{{.Name}}" aria-label="View {{.Name}} picture">
+                  <img src="/uploads/{{.ImagePath}}" alt="{{.Name}}" class="item-thumb" loading="lazy">
+                </button>
+                {{end}}
               </div>
+              {{if .Notes}}<p class="item-notes">{{.Notes}}</p>{{end}}
               <div class="item-tile-actions">
                 <div class="stepper" role="group" aria-label="Quantity">
                   <form action="/decrease-item/{{.ID}}" method="post" class="inline-form">
@@ -138,7 +179,7 @@
                       <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
                     </button>
                   </form>
-                  <span class="stepper-val">{{.Count}}</span>
+                  <span class="stepper-val">{{.Count}}{{if .Unit}} {{.Unit}}{{end}}</span>
                   <form action="/increase-item/{{.ID}}" method="post" class="inline-form">
                     <button type="submit" class="stepper-btn" title="Increase" aria-label="Increase {{.Name}}">
                       <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
@@ -178,5 +219,37 @@
     {{end}}
     {{end}}
   </main>
+
+  <dialog id="photo-lightbox" class="photo-dialog">
+    <div class="photo-dialog-head">
+      <h2 id="photo-lightbox-title" class="photo-dialog-title"></h2>
+      <button type="button" id="photo-lightbox-close" class="btn btn-ghost icon-btn" aria-label="Close">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <img id="photo-lightbox-img" class="photo-dialog-img" src="" alt="">
+  </dialog>
+  <script>
+    (function () {
+      var dlg = document.getElementById('photo-lightbox');
+      var dlgImg = document.getElementById('photo-lightbox-img');
+      var dlgTitle = document.getElementById('photo-lightbox-title');
+      var closeBtn = document.getElementById('photo-lightbox-close');
+      if (!dlg) return;
+
+      document.addEventListener('click', function (e) {
+        var btn = e.target.closest('.item-thumb-btn');
+        if (!btn) return;
+        dlgImg.src = btn.getAttribute('data-photo-src');
+        dlgImg.alt = btn.getAttribute('data-photo-title') || 'Item picture';
+        dlgTitle.textContent = btn.getAttribute('data-photo-title') || '';
+        dlg.showModal();
+      });
+      closeBtn.addEventListener('click', function () { dlg.close(); });
+      dlg.addEventListener('click', function (e) {
+        if (e.target === dlg) dlg.close();
+      });
+    })();
+  </script>
 </body>
 </html>

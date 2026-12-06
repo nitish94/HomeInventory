@@ -17,9 +17,10 @@
         <p class="form-subtitle">Create a room, cabinet, or storage zone.</p>
       </div>
       <form action="/add-location" method="post">
+        {{if .Error}}<div class="alert-error" role="alert">{{.Error}}</div>{{end}}
         <div class="field">
           <label for="name" class="field-label">Location Name</label>
-          <input type="text" class="input" id="name" name="name" required autofocus placeholder="e.g. Kitchen Pantry">
+          <input type="text" class="input" id="name" name="name" value="{{.Name}}" required autofocus placeholder="e.g. Kitchen Pantry">
         </div>
         <div class="form-actions">
           <button type="submit" class="btn btn-primary btn-lg">Save Location</button>

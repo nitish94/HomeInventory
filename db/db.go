@@ -2,9 +2,13 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 
 	_ "github.com/glebarez/sqlite"
 )
+
+// ErrLocationExists is returned when adding or renaming a location to an existing name.
+var ErrLocationExists = errors.New("a location with that name already exists")
 
 // DB wraps the SQLite database connection used by the inventory application.
 type DB struct {
@@ -22,12 +26,31 @@ type Item struct {
 	ID         int            `json:"id"`
 	Name       string         `json:"name"`
 	Count      int            `json:"count"`
+	Unit       string         `json:"unit"`
+	MinCount   int            `json:"min_count"`
+	Category   string         `json:"category"`
+	Notes      string         `json:"notes"`
+	ImagePath  string         `json:"image_path"`
 	LocationID int            `json:"location_id"`
 	CreatedAt  sql.NullString `json:"created_at"`
 	DeletedAt  sql.NullString `json:"deleted_at"`
 }
 
-// InitDB opens the SQLite database at filepath and enables foreign key enforcement.
+// ItemDetails holds optional metadata fields for creating or updating an Item.
+type ItemDetails struct {
+	Unit      string
+	MinCount  int
+	Category  string
+	Notes     string
+	ImagePath string
+}
+
+// IsLowStock reports whether a low-stock threshold is configured and current count is at or below it.
+func (i Item) IsLowStock() bool {
+	return i.MinCount > 0 && i.Count <= i.MinCount
+}
+
+// InitDB opens the SQLite database at filepath and enables foreign keys, WAL mode, and a busy timeout.
 func InitDB(filepath string) (*DB, error) {
 	db, err := sql.Open("sqlite", filepath)
 	if err != nil {
@@ -35,14 +58,21 @@ func InitDB(filepath string) (*DB, error) {
 	}
 	// Keep a single connection so SQLite PRAGMA settings apply consistently and avoid write-lock contention.
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec("PRAGMA foreign_keys = ON"); err != nil {
-		db.Close()
-		return nil, err
+	for _, pragma := range []string{
+		"PRAGMA foreign_keys = ON",
+		"PRAGMA journal_mode = WAL",
+		"PRAGMA busy_timeout = 5000",
+	} {
+		if _, err := db.Exec(pragma); err != nil {
+			db.Close()
+			return nil, err
+		}
 	}
 	return &DB{db}, nil
 }
 
-// Migrate creates the locations, items, and item_history tables if they do not exist.
+// Migrate creates the locations, items, and item_history tables if they do not exist
+// and adds any new optional columns missing from existing databases.
 func (db *DB) Migrate() error {
 	query := `
 	CREATE TABLE IF NOT EXISTS locations (
@@ -53,6 +83,11 @@ func (db *DB) Migrate() error {
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		name TEXT NOT NULL,
 		count INTEGER NOT NULL DEFAULT 0,
+		unit TEXT NOT NULL DEFAULT '',
+		min_count INTEGER NOT NULL DEFAULT 0,
+		category TEXT NOT NULL DEFAULT '',
+		notes TEXT NOT NULL DEFAULT '',
+		image_path TEXT NOT NULL DEFAULT '',
 		location_id INTEGER NOT NULL,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		deleted_at DATETIME NULL,
@@ -66,8 +101,54 @@ func (db *DB) Migrate() error {
 		timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
 		FOREIGN KEY (item_id) REFERENCES items(id)
 	);`
-	_, err := db.Exec(query)
-	return err
+	if _, err := db.Exec(query); err != nil {
+		return err
+	}
+	return db.ensureItemColumns()
+}
+
+func (db *DB) ensureItemColumns() error {
+	rows, err := db.Query("PRAGMA table_info(items)")
+	if err != nil {
+		return err
+	}
+	existing := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		existing[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	migrations := []struct {
+		col string
+		ddl string
+	}{
+		{"unit", "ALTER TABLE items ADD COLUMN unit TEXT NOT NULL DEFAULT ''"},
+		{"min_count", "ALTER TABLE items ADD COLUMN min_count INTEGER NOT NULL DEFAULT 0"},
+		{"category", "ALTER TABLE items ADD COLUMN category TEXT NOT NULL DEFAULT ''"},
+		{"notes", "ALTER TABLE items ADD COLUMN notes TEXT NOT NULL DEFAULT ''"},
+		{"image_path", "ALTER TABLE items ADD COLUMN image_path TEXT NOT NULL DEFAULT ''"},
+	}
+	for _, m := range migrations {
+		if !existing[m.col] {
+			if _, err := db.Exec(m.ddl); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Functions for CRUD operations
@@ -103,13 +184,51 @@ func (db *DB) GetLocation(id int) (*Location, error) {
 }
 
 func (db *DB) AddLocation(name string) error {
-	_, err := db.Exec("INSERT INTO locations (name) VALUES (?)", name)
+	var exists int
+	err := db.QueryRow("SELECT 1 FROM locations WHERE LOWER(name) = LOWER(?)", name).Scan(&exists)
+	if err == nil {
+		return ErrLocationExists
+	}
+	if err != sql.ErrNoRows {
+		return err
+	}
+	_, err = db.Exec("INSERT INTO locations (name) VALUES (?)", name)
 	return err
 }
 
 func (db *DB) RenameLocation(id int, newName string) error {
-	_, err := db.Exec("UPDATE locations SET name = ? WHERE id = ?", newName, id)
+	var exists int
+	err := db.QueryRow("SELECT 1 FROM locations WHERE LOWER(name) = LOWER(?) AND id != ?", newName, id).Scan(&exists)
+	if err == nil {
+		return ErrLocationExists
+	}
+	if err != sql.ErrNoRows {
+		return err
+	}
+	_, err = db.Exec("UPDATE locations SET name = ? WHERE id = ?", newName, id)
 	return err
+}
+
+// GetLocationImagePaths returns non-empty image paths for all items (active and removed) in locationID.
+func (db *DB) GetLocationImagePaths(locationID int) ([]string, error) {
+	rows, err := db.Query("SELECT COALESCE(image_path, '') FROM items WHERE location_id = ? AND COALESCE(image_path, '') != ''", locationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var paths []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		paths = append(paths, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return paths, nil
 }
 
 // DeleteLocation removes a location, its item_history rows, and its items atomically.
@@ -130,11 +249,20 @@ func (db *DB) DeleteLocation(id int) error {
 	return tx.Commit()
 }
 
+const itemSelectCols = "id, name, count, COALESCE(unit, ''), COALESCE(min_count, 0), COALESCE(category, ''), COALESCE(notes, ''), COALESCE(image_path, ''), location_id, created_at, deleted_at"
+
+func scanItem(scanner interface{ Scan(...any) error }, item *Item) error {
+	return scanner.Scan(
+		&item.ID, &item.Name, &item.Count, &item.Unit, &item.MinCount,
+		&item.Category, &item.Notes, &item.ImagePath, &item.LocationID, &item.CreatedAt, &item.DeletedAt,
+	)
+}
+
 func scanItems(rows *sql.Rows) ([]Item, error) {
 	var items []Item
 	for rows.Next() {
 		var item Item
-		if err := rows.Scan(&item.ID, &item.Name, &item.Count, &item.LocationID, &item.CreatedAt, &item.DeletedAt); err != nil {
+		if err := scanItem(rows, &item); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -146,7 +274,7 @@ func scanItems(rows *sql.Rows) ([]Item, error) {
 }
 
 func (db *DB) GetItems(locationID int) ([]Item, error) {
-	rows, err := db.Query("SELECT id, name, count, location_id, created_at, deleted_at FROM items WHERE location_id = ? AND deleted_at IS NULL", locationID)
+	rows, err := db.Query("SELECT "+itemSelectCols+" FROM items WHERE location_id = ? AND deleted_at IS NULL", locationID)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +283,7 @@ func (db *DB) GetItems(locationID int) ([]Item, error) {
 }
 
 func (db *DB) GetAllItemsForLocation(locationID int) ([]Item, error) {
-	rows, err := db.Query("SELECT id, name, count, location_id, created_at, deleted_at FROM items WHERE location_id = ? ORDER BY created_at DESC", locationID)
+	rows, err := db.Query("SELECT "+itemSelectCols+" FROM items WHERE location_id = ? ORDER BY created_at DESC", locationID)
 	if err != nil {
 		return nil, err
 	}
@@ -165,8 +293,8 @@ func (db *DB) GetAllItemsForLocation(locationID int) ([]Item, error) {
 
 func (db *DB) GetItem(id int) (*Item, error) {
 	var item Item
-	err := db.QueryRow("SELECT id, name, count, location_id, created_at, deleted_at FROM items WHERE id = ?", id).Scan(&item.ID, &item.Name, &item.Count, &item.LocationID, &item.CreatedAt, &item.DeletedAt)
-	if err != nil {
+	row := db.QueryRow("SELECT "+itemSelectCols+" FROM items WHERE id = ?", id)
+	if err := scanItem(row, &item); err != nil {
 		return nil, err
 	}
 	return &item, nil
@@ -175,43 +303,83 @@ func (db *DB) GetItem(id int) (*Item, error) {
 // AddItem inserts a new active item or merges count into an existing active item
 // with the same case-insensitive name in locationID, recording an 'add' history entry.
 func (db *DB) AddItem(name string, count int, locationID int) error {
-	// Check if an active item with the same name (case-insensitive) exists in this location
-	var existingID int
-	var existingCount int
-	err := db.QueryRow("SELECT id, count FROM items WHERE LOWER(name) = LOWER(?) AND location_id = ? AND deleted_at IS NULL", name, locationID).Scan(&existingID, &existingCount)
+	return db.AddItemWithDetails(name, count, locationID, ItemDetails{})
+}
+
+// AddItemWithDetails inserts a new active item with optional metadata, or merges count
+// into an existing active item matching name and unit (case-insensitive) in locationID.
+func (db *DB) AddItemWithDetails(name string, count int, locationID int, details ItemDetails) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var existingID, existingCount, existingMinCount int
+	var existingCategory, existingNotes, existingImagePath string
+	err = tx.QueryRow(
+		"SELECT id, count, COALESCE(min_count, 0), COALESCE(category, ''), COALESCE(notes, ''), COALESCE(image_path, '') FROM items WHERE LOWER(name) = LOWER(?) AND LOWER(COALESCE(unit, '')) = LOWER(?) AND location_id = ? AND deleted_at IS NULL",
+		name, details.Unit, locationID,
+	).Scan(&existingID, &existingCount, &existingMinCount, &existingCategory, &existingNotes, &existingImagePath)
 	if err == nil {
-		// Exists, update count
-		_, err = db.Exec("UPDATE items SET count = ? WHERE id = ?", existingCount+count, existingID)
-		if err != nil {
+		minCount := existingMinCount
+		if details.MinCount > 0 {
+			minCount = details.MinCount
+		}
+		category := existingCategory
+		if details.Category != "" {
+			category = details.Category
+		}
+		notes := existingNotes
+		if details.Notes != "" {
+			notes = details.Notes
+		}
+		imagePath := existingImagePath
+		if details.ImagePath != "" {
+			imagePath = details.ImagePath
+		}
+		if _, err = tx.Exec(
+			"UPDATE items SET count = ?, min_count = ?, category = ?, notes = ?, image_path = ? WHERE id = ?",
+			existingCount+count, minCount, category, notes, imagePath, existingID,
+		); err != nil {
 			return err
 		}
-		// Insert history
-		_, err = db.Exec("INSERT INTO item_history (item_id, action, quantity) VALUES (?, 'add', ?)", existingID, count)
-		return err
+		if _, err = tx.Exec("INSERT INTO item_history (item_id, action, quantity) VALUES (?, 'add', ?)", existingID, count); err != nil {
+			return err
+		}
+		return tx.Commit()
 	} else if err == sql.ErrNoRows {
-		// Not exists, insert new
-		result, err := db.Exec("INSERT INTO items (name, count, location_id) VALUES (?, ?, ?)", name, count, locationID)
+		result, err := tx.Exec(
+			"INSERT INTO items (name, count, unit, min_count, category, notes, image_path, location_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			name, count, details.Unit, details.MinCount, details.Category, details.Notes, details.ImagePath, locationID,
+		)
 		if err != nil {
 			return err
 		}
 		newID, _ := result.LastInsertId()
-		// Insert history
-		_, err = db.Exec("INSERT INTO item_history (item_id, action, quantity) VALUES (?, 'add', ?)", int(newID), count)
-		return err
-	} else {
-		return err
+		if _, err = tx.Exec("INSERT INTO item_history (item_id, action, quantity) VALUES (?, 'add', ?)", int(newID), count); err != nil {
+			return err
+		}
+		return tx.Commit()
 	}
+	return err
 }
 
-// UpdateItem updates an active item's name, count, and (when locationID > 0) location,
+// UpdateItem updates an active item's name, count, optional details, and (when locationID > 0) location,
 // recording an 'update' history entry if a row was modified.
-func (db *DB) UpdateItem(id int, name string, count int, locationID int) error {
+func (db *DB) UpdateItem(id int, name string, count int, locationID int, details ItemDetails) error {
 	var res sql.Result
 	var err error
 	if locationID > 0 {
-		res, err = db.Exec("UPDATE items SET name = ?, count = ?, location_id = ? WHERE id = ? AND deleted_at IS NULL", name, count, locationID, id)
+		res, err = db.Exec(
+			"UPDATE items SET name = ?, count = ?, unit = ?, min_count = ?, category = ?, notes = ?, image_path = ?, location_id = ? WHERE id = ? AND deleted_at IS NULL",
+			name, count, details.Unit, details.MinCount, details.Category, details.Notes, details.ImagePath, locationID, id,
+		)
 	} else {
-		res, err = db.Exec("UPDATE items SET name = ?, count = ? WHERE id = ? AND deleted_at IS NULL", name, count, id)
+		res, err = db.Exec(
+			"UPDATE items SET name = ?, count = ?, unit = ?, min_count = ?, category = ?, notes = ?, image_path = ? WHERE id = ? AND deleted_at IS NULL",
+			name, count, details.Unit, details.MinCount, details.Category, details.Notes, details.ImagePath, id,
+		)
 	}
 	if err != nil {
 		return err
@@ -222,22 +390,46 @@ func (db *DB) UpdateItem(id int, name string, count int, locationID int) error {
 	return err
 }
 
-// DeleteItem soft-deletes an active item and records a 'remove' history entry.
+// DeleteItem soft-deletes an active item and records a 'remove' history entry atomically.
 func (db *DB) DeleteItem(id int) error {
-	// Get current count before soft-deleting
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
 	var currentCount int
-	err := db.QueryRow("SELECT count FROM items WHERE id = ? AND deleted_at IS NULL", id).Scan(&currentCount)
+	if err := tx.QueryRow("SELECT count FROM items WHERE id = ? AND deleted_at IS NULL", id).Scan(&currentCount); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("INSERT INTO item_history (item_id, action, quantity) VALUES (?, 'remove', ?)", id, currentCount); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("UPDATE items SET deleted_at = CURRENT_TIMESTAMP WHERE id = ? AND deleted_at IS NULL", id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// RestoreItem restores a soft-deleted item to active status and records a 'restore' history entry.
+func (db *DB) RestoreItem(id int) error {
+	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
-	// Insert history
-	_, err = db.Exec("INSERT INTO item_history (item_id, action, quantity) VALUES (?, 'remove', ?)", id, currentCount)
-	if err != nil {
+	defer tx.Rollback()
+
+	var currentCount int
+	if err := tx.QueryRow("SELECT count FROM items WHERE id = ? AND deleted_at IS NOT NULL", id).Scan(&currentCount); err != nil {
 		return err
 	}
-	// Soft delete
-	_, err = db.Exec("UPDATE items SET deleted_at = CURRENT_TIMESTAMP WHERE id = ? AND deleted_at IS NULL", id)
-	return err
+	if _, err := tx.Exec("UPDATE items SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL", id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("INSERT INTO item_history (item_id, action, quantity) VALUES (?, 'restore', ?)", id, currentCount); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (db *DB) IncreaseItemCount(id int) error {
@@ -329,23 +521,16 @@ func (db *DB) GetLocationHistory(locationID int) ([]ItemHistory, error) {
 	return history, nil
 }
 
-func (db *DB) SearchItems(query string) ([]ItemWithLocation, error) {
-	rows, err := db.Query(`
-		SELECT i.id, i.name, i.count, i.location_id, i.created_at, i.deleted_at, l.id, l.name
-		FROM items i
-		JOIN locations l ON i.location_id = l.id
-		WHERE i.name LIKE ? AND i.deleted_at IS NULL
-		ORDER BY l.name, i.name`, "%"+query+"%")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
+func scanItemsWithLocation(rows *sql.Rows) ([]ItemWithLocation, error) {
 	var results []ItemWithLocation
 	for rows.Next() {
 		var item Item
 		var loc Location
-		err := rows.Scan(&item.ID, &item.Name, &item.Count, &item.LocationID, &item.CreatedAt, &item.DeletedAt, &loc.ID, &loc.Name)
+		err := rows.Scan(
+			&item.ID, &item.Name, &item.Count, &item.Unit, &item.MinCount,
+			&item.Category, &item.Notes, &item.ImagePath, &item.LocationID, &item.CreatedAt, &item.DeletedAt,
+			&loc.ID, &loc.Name,
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -358,4 +543,43 @@ func (db *DB) SearchItems(query string) ([]ItemWithLocation, error) {
 		return nil, err
 	}
 	return results, nil
+}
+
+const itemWithLocSelectCols = "i.id, i.name, i.count, COALESCE(i.unit, ''), COALESCE(i.min_count, 0), COALESCE(i.category, ''), COALESCE(i.notes, ''), COALESCE(i.image_path, ''), i.location_id, i.created_at, i.deleted_at, l.id, l.name"
+
+func (db *DB) SearchItems(query string) ([]ItemWithLocation, error) {
+	like := "%" + query + "%"
+	rows, err := db.Query(`
+		SELECT `+itemWithLocSelectCols+`
+		FROM items i
+		JOIN locations l ON i.location_id = l.id
+		WHERE (i.name LIKE ? OR i.category LIKE ? OR i.notes LIKE ?) AND i.deleted_at IS NULL
+		ORDER BY l.name, i.name`, like, like, like)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanItemsWithLocation(rows)
+}
+
+// GetLowStockItems returns all active items whose count is at or below their configured min_count.
+func (db *DB) GetLowStockItems() ([]ItemWithLocation, error) {
+	rows, err := db.Query(`
+		SELECT ` + itemWithLocSelectCols + `
+		FROM items i
+		JOIN locations l ON i.location_id = l.id
+		WHERE i.min_count > 0 AND i.count <= i.min_count AND i.deleted_at IS NULL
+		ORDER BY l.name, i.name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanItemsWithLocation(rows)
+}
+
+// CountLowStockItems returns the number of active items currently at or below their low-stock threshold.
+func (db *DB) CountLowStockItems() (int, error) {
+	var count int
+	err := db.QueryRow("SELECT COUNT(*) FROM items WHERE min_count > 0 AND count <= min_count AND deleted_at IS NULL").Scan(&count)
+	return count, err
 }

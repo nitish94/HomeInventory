@@ -39,6 +39,7 @@
                 <th>Added</th>
                 <th>Removed</th>
                 <th>Status</th>
+                <th>Action</th>
               </tr>
             </thead>
             <tbody>
@@ -53,6 +54,19 @@
                   <span class="badge badge-removed">Removed</span>
                   {{else}}
                   <span class="badge badge-active">Active</span>
+                  {{end}}
+                </td>
+                <td>
+                  {{if .DeletedAt.Valid}}
+                  <form action="/restore-item/{{.ID}}" method="post" class="inline-form">
+                    <input type="hidden" name="redirect" value="/location-history/{{$.Location.ID}}">
+                    <button type="submit" class="btn btn-secondary">
+                      <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+                      Restore
+                    </button>
+                  </form>
+                  {{else}}
+                  -
                   {{end}}
                 </td>
               </tr>

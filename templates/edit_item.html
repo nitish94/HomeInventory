@@ -16,7 +16,7 @@
         </h1>
         <p class="form-subtitle">Update item details, quantity, or move it to another location.</p>
       </div>
-      <form action="/edit-item/{{.ID}}" method="post">
+      <form action="/edit-item/{{.ID}}" method="post" enctype="multipart/form-data">
         <div class="field">
           <label for="name" class="field-label">Item Name</label>
           <input type="text" class="input" id="name" name="name" value="{{.Name}}" required>
@@ -33,6 +33,7 @@
             {{end}}
           </select>
         </div>
+        {{template "item_details_fields" .}}
         <div class="form-actions">
           <button type="submit" class="btn btn-primary btn-lg">Save Changes</button>
           <a href="/" class="btn btn-secondary btn-lg">Cancel</a>

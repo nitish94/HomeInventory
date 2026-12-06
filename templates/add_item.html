@@ -16,7 +16,7 @@
         </h1>
         <p class="form-subtitle">Adding to <strong>{{.LocationName}}</strong></p>
       </div>
-      <form action="/add-item/{{.LocationID}}" method="post">
+      <form action="/add-item/{{.LocationID}}" method="post" enctype="multipart/form-data">
         <div class="field">
           <label for="name" class="field-label">Item Name</label>
           <input type="text" class="input" id="name" name="name" required autofocus placeholder="e.g. Olive Oil">
@@ -25,6 +25,7 @@
           <label for="count" class="field-label">Quantity</label>
           <input type="number" class="input" id="count" name="count" value="1" min="1" required>
         </div>
+        {{template "item_details_fields" .}}
         <div class="form-actions">
           <button type="submit" class="btn btn-primary btn-lg">Add Item</button>
           <a href="/" class="btn btn-secondary btn-lg">Cancel</a>

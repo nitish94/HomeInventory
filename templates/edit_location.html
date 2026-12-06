@@ -17,6 +17,7 @@
         <p class="form-subtitle">Update the name of this storage location.</p>
       </div>
       <form action="/edit-location/{{.ID}}" method="post">
+        {{if .Error}}<div class="alert-error" role="alert">{{.Error}}</div>{{end}}
         <div class="field">
           <label for="name" class="field-label">Location Name</label>
           <input type="text" class="input" id="name" name="name" value="{{.Name}}" required autofocus>
