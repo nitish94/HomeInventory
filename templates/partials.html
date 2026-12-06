@@ -1,11 +1,20 @@
 {{define "head_assets"}}
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script>
+  (function () {
+    var saved = localStorage.getItem('theme');
+    var theme = saved || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    document.documentElement.dataset.theme = theme;
+  })();
+</script>
 <style>
   :root {
+    color-scheme: light;
     --bg: #f8fafc;
     --surface: #ffffff;
     --surface-subtle: #f1f5f9;
+    --topbar-bg: rgba(255, 255, 255, 0.86);
     --border: #e2e8f0;
     --border-strong: #cbd5e1;
     --text: #0f172a;
@@ -24,6 +33,29 @@
     --radius-sm: 8px;
     --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
     --shadow-md: 0 6px 20px rgba(15, 23, 42, 0.06);
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0b1120;
+    --surface: #111827;
+    --surface-subtle: #1e293b;
+    --topbar-bg: rgba(17, 24, 39, 0.86);
+    --border: #1f2937;
+    --border-strong: #334155;
+    --text: #f1f5f9;
+    --text-muted: #94a3b8;
+    --accent: #3b82f6;
+    --accent-hover: #60a5fa;
+    --accent-soft: rgba(59, 130, 246, 0.16);
+    --danger: #f87171;
+    --danger-soft: rgba(248, 113, 113, 0.15);
+    --success: #34d399;
+    --success-soft: rgba(52, 211, 153, 0.15);
+    --warning: #fbbf24;
+    --warning-soft: rgba(251, 191, 36, 0.15);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.45);
   }
 
   *, *::before, *::after { box-sizing: border-box; }
@@ -56,7 +88,7 @@
     position: sticky;
     top: 0;
     z-index: 20;
-    background: rgba(255, 255, 255, 0.86);
+    background: var(--topbar-bg);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
     border-bottom: 1px solid var(--border);
@@ -531,6 +563,11 @@
   .badge-accent { background: var(--accent-soft); color: var(--accent); }
 
   .inline-form { display: inline-flex; margin: 0; }
+
+  .theme-mode-normal { display: none; }
+  .theme-mode-dark { display: inline-flex; align-items: center; gap: 7px; }
+  :root[data-theme="dark"] .theme-mode-dark { display: none; }
+  :root[data-theme="dark"] .theme-mode-normal { display: inline-flex; align-items: center; gap: 7px; }
 </style>
 {{end}}
 
@@ -544,6 +581,16 @@
       <span>Home Inventory</span>
     </a>
     <div class="topbar-actions">
+      <button type="button" id="theme-toggle" class="btn btn-secondary" aria-label="Toggle dark or normal mode" title="Toggle dark / normal mode">
+        <span class="theme-mode-dark">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+          Dark
+        </span>
+        <span class="theme-mode-normal">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+          Normal
+        </span>
+      </button>
       <a href="/export.toml" class="btn btn-secondary">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
         Export TOML
@@ -555,4 +602,20 @@
     </div>
   </div>
 </header>
+<script>
+  (function () {
+    var btn = document.getElementById('theme-toggle');
+    if (!btn) return;
+    function syncState() {
+      btn.setAttribute('aria-pressed', document.documentElement.dataset.theme === 'dark' ? 'true' : 'false');
+    }
+    syncState();
+    btn.addEventListener('click', function () {
+      var next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.dataset.theme = next;
+      localStorage.setItem('theme', next);
+      syncState();
+    });
+  })();
+</script>
 {{end}}

@@ -123,7 +123,7 @@ func TestHandlersAndCRUD(t *testing.T) {
 	// Index and search render 200 cleanly
 	rec = httptest.NewRecorder()
 	indexHandler(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "topbar") || !strings.Contains(rec.Body.String(), "stepper") {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "topbar") || !strings.Contains(rec.Body.String(), "stepper") || !strings.Contains(rec.Body.String(), "theme-toggle") || !strings.Contains(rec.Body.String(), `data-theme="dark"`) {
 		t.Fatalf("GET / failed: code=%d", rec.Code)
 	}
 
